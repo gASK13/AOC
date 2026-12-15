@@ -1,8 +1,7 @@
-from calendar import weekday
-
 import common
 from colorama import Fore, Back, Style
 from enum import Enum
+import numpy as np
 
 # X is at 123,456 means that location X is at coordinates 123,456.
 # Y is -2,+8 from X means that location Y's coordinates can be found by starting at location X and then going -2,+8 from there. (So, if X were at 123,456, then Y would be at 121,464.)
@@ -25,6 +24,19 @@ class Rule:
         self.type = type
         assert len(sources) == 2
         self.sources = sources
+
+    def get_equation(self, idxs):
+        a = [0 for _ in range(len(idxs))]
+        if self.type == RuleType.BETWEEN:
+            a[idxs.index(self.target.key)] = 2
+            a[idxs.index(self.sources[0].key)] = -1
+            a[idxs.index(self.sources[1].key)] = -1
+            return a, 0, 0
+        elif self.type == RuleType.ADD:
+            a[idxs.index(self.target.key)] = 1
+            a[idxs.index(self.sources[0].key)] = -1
+            return a, self.sources[1].x, self.sources[1].y
+        return None
 
     def compute_coords(self):
         if self.sources[0].get_coords() is None or self.sources[1].get_coords() is None:
@@ -119,7 +131,7 @@ def build_dummy_location(x, y):
     l.y = y
     return l
 
-def process_locations(data, keep):
+def process_locations(data, keep, optimize=True):
     locations = {}
     rules = []
 
@@ -139,7 +151,8 @@ def process_locations(data, keep):
             if dd not in locations:
                 locations[dd] = Location(dd)
             locations[key].rules.append(Rule(locations[key], [locations[dd], build_dummy_location(dx, dy)], RuleType.ADD))
-            locations[dd].rules.append(Rule(locations[dd], [locations[key], build_dummy_location(-dx, -dy)], RuleType.ADD))
+            if optimize:
+                locations[dd].rules.append(Rule(locations[dd], [locations[key], build_dummy_location(-dx, -dy)], RuleType.ADD))
         if instruction.startswith('between '):
             ft, st = instruction.split('between ')[1].split(' and ')
             if ft not in locations:
@@ -149,8 +162,13 @@ def process_locations(data, keep):
             r = Rule(locations[key], [locations[ft], locations[st]], RuleType.BETWEEN)
             rules.append(r)
             locations[key].rules.append(r)
-            locations[ft].rules.append(Rule(locations[ft], [locations[key], locations[st]], RuleType.NEXT_STEP))
-            locations[st].rules.append(Rule(locations[st], [locations[key], locations[ft]], RuleType.NEXT_STEP))
+            if optimize:
+                locations[ft].rules.append(Rule(locations[ft], [locations[key], locations[st]], RuleType.NEXT_STEP))
+                locations[st].rules.append(Rule(locations[st], [locations[key], locations[ft]], RuleType.NEXT_STEP))
+
+    if not optimize:
+        return locations
+
     for rule in rules:
         rule.postprocess()
 
@@ -181,6 +199,33 @@ def process_locations(data, keep):
 
     return locations
 
+def solve_equations(data, item='SHOVEL'):
+    locations = process_locations(data, item, False)
+    lkeys = [k for k in locations.keys()]
+    A = []
+    Bx = []
+    By = []
+    for loc in locations:
+        if locations[loc].get_coords():
+            A.append([1 if lkeys[i] == locations[loc].key else 0 for i in range(len(lkeys)) ])
+            Bx.append(locations[loc].get_coords()[0])
+            By.append(locations[loc].get_coords()[1])
+        for rule in locations[loc].rules:
+            if rule.get_equation(lkeys):
+                a, bx, by = rule.get_equation(lkeys)
+                A.append(a)
+                Bx.append(bx)
+                By.append(by)
+
+    A = np.array(A)
+    Bx = np.array(Bx)
+    By = np.array(By)
+    B = np.column_stack([Bx, By])
+    vect = np.linalg.lstsq(A, B)[0]
+    print(vect[lkeys.index(item)])
+    return [round(v) for v in vect[lkeys.index(item)]]
+
+
 def find_coords(data, item='SHOVEL'):
     locations = process_locations(data, item)
     goal = locations[item]
@@ -208,8 +253,13 @@ def find_coords(data, item='SHOVEL'):
 assert part_one(common.Loader.load_lines('test2')) == (10185,13797)
 assert part_one(common.Loader.load_lines('test')) == (10185,13797)
 
+assert solve_equations(common.Loader.load_lines('test')) == [10185,13797]
+assert solve_equations(common.Loader.load_lines('test2')) == [10185,13797]
+
 print('TEST DONE!')
 
 print(f'Part 1: {Fore.BLACK}{Back.GREEN}{part_one(common.Loader.load_lines())}{Style.RESET_ALL}')
+print(f'Part 1 (LA WAY): {Fore.BLACK}{Back.GREEN}{solve_equations(common.Loader.load_lines())}{Style.RESET_ALL}')
 
 print(f'Part 2: {Fore.BLACK}{Back.GREEN}{part_two(common.Loader.load_lines())}{Style.RESET_ALL}')
+print(f'Part 2 (LA WAY): {Fore.BLACK}{Back.GREEN}{solve_equations(common.Loader.load_lines(), "X")}{Style.RESET_ALL}')
